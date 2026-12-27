@@ -1,0 +1,139 @@
+name: Выпуск Steam Containers TV
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tv-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'DevFinds/steam-containers-tv-releases' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      previous: ${{ steps.meta.outputs.previous }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: meta
+        name: Проверить версию
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          python3 tools/release-version.py "$previous" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Собрать APK и исходники
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -eu
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+            "platforms;android-37.0" "build-tools;36.0.0" "build-tools;37.0.0" "ndk;29.0.14206865"
+          src=android/app/src/main/java/com/limelight
+          javac -encoding UTF-8 -d "$RUNNER_TEMP/tests" "$src/UpdatePolicy.java" tools/UpdatePolicyTest.java
+          java -cp "$RUNNER_TEMP/tests" com.limelight.UpdatePolicyTest
+          (cd android && ./gradlew --no-daemon :app:testNonRootReleaseUnitTest :app:assembleNonRootRelease)
+          mkdir out
+          cp android/app/build/outputs/apk/nonRoot/release/app-nonRoot-release-unsigned.apk out/unsigned.apk
+          git archive --format=zip -o "out/Steam-Containers-TV-$VERSION-source.zip" HEAD android
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: steps.meta.outputs.publish == 'true'
+        with:
+          name: unsigned
+          path: out/
+          retention-days: 1
+          if-no-files-found: error
+    # При неизменившейся версии сборка остаётся проверкой.
+  sign:
+    needs: build
+    if: needs.build.outputs.previous != format('v{0}', needs.build.outputs.version)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: unsigned
+          path: out
+      - name: Подготовить инструмент подписи
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0"'
+      - name: Подписать прежним ключом
+        env:
+          KEY_B64: ${{ secrets.SCTV_KEYSTORE_BASE64 }}
+          SCTV_PASS: ${{ secrets.SCTV_PASSWORD }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/tv.p12"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "${KEY_B64:?}" | base64 --decode > "$key"
+          unset KEY_B64
+          signer="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          apk="out/Steam-Containers-TV-$VERSION.apk"
+          "$signer" sign --ks "$key" --ks-key-alias sctv --ks-pass env:SCTV_PASS --v4-signing-enabled false --out "$apk" out/unsigned.apk
+          unset SCTV_PASS
+          "$signer" verify --print-certs "$apk" > "$RUNNER_TEMP/cert.txt"
+          grep -Fiq 'certificate SHA-256 digest: c089320a26b1629dbf969737a0cb79795844631d281cbdb661c3adba60e2acc2' "$RUNNER_TEMP/cert.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: signed
+          path: out/Steam-Containers-TV-*
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    needs: [build, sign]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: signed
+          path: out
+      - name: Проверить APK
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0"
+          python3 tools/verify-apk.py --release "out/Steam-Containers-TV-$VERSION.apk"
+      - name: Проверить черновик и опубликовать
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          PREVIOUS: ${{ needs.build.outputs.previous }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/releases"
+          tag="v$VERSION"
+          test "$(gh api "$api/latest" --jq .tag_name)" = "$PREVIOUS"
+          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Steam Containers TV $VERSION" --notes-file RELEASE.md out/Steam-Containers-TV-*
+          id=$(gh release view "$tag" --json databaseId --jq .databaseId)
+          check_assets() {
+            gh api "$api/$id" > "$RUNNER_TEMP/assets.json"
+            jq -e '.assets | length == 2' "$RUNNER_TEMP/assets.json"
+            for file in "out/Steam-Containers-TV-$VERSION.apk" "out/Steam-Containers-TV-$VERSION-source.zip"; do
+              hash=$(sha256sum "$file" | cut -d' ' -f1)
+              jq -e --arg name "$(basename "$file")" --arg digest "sha256:$hash" 'any(.assets[]; .name == $name and .digest == $digest and .state == "uploaded")' "$RUNNER_TEMP/assets.json"
+            done
+          }
+          check_assets
+          gh release edit "$tag" --draft=false --latest
+          test "$(gh api "$api/latest" --jq .tag_name)" = "$tag"
+          check_assets

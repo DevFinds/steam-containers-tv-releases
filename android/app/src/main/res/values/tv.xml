@@ -1,0 +1,5 @@
+<resources>
+    <string name="tv_add_title">Добавить компьютер</string>
+    <string name="tv_add_help">Запустите Apollo и введите IP-адрес или имя компьютера</string>
+    <string name="tv_add_action">Найти ПК</string>
+</resources>

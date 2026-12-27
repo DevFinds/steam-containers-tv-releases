@@ -1,0 +1,52 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#090E16"
+    android:gravity="center"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:fontFamily="sans-serif-light"
+        android:text="@string/tv_add_title"
+        android:textColor="#F2F5FA"
+        android:textSize="32sp" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="@string/tv_add_help"
+        android:textColor="#A5B1C2"
+        android:textSize="16sp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="20dp"
+        android:gravity="center"
+        android:orientation="horizontal">
+
+        <EditText
+            android:id="@+id/hostTextView"
+            android:layout_width="320dp"
+            android:layout_height="52dp"
+            android:hint="@string/ip_hint"
+            android:inputType="textNoSuggestions"
+            android:singleLine="true"
+            android:textColor="#F2F5FA"
+            android:textColorHint="#A5B1C2">
+            <requestFocus />
+        </EditText>
+
+        <Button
+            android:id="@+id/addPcButton"
+            android:layout_width="wrap_content"
+            android:layout_height="52dp"
+            android:layout_marginStart="16dp"
+            android:text="@string/tv_add_action"
+            android:textAllCaps="false" />
+    </LinearLayout>
+</LinearLayout>
