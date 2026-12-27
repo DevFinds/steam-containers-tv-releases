@@ -43,7 +43,7 @@ jobs:
           src=android/app/src/main/java/com/limelight
           javac -encoding UTF-8 -d "$RUNNER_TEMP/tests" "$src/UpdatePolicy.java" tools/UpdatePolicyTest.java
           java -cp "$RUNNER_TEMP/tests" com.limelight.UpdatePolicyTest
-          (cd android && ./gradlew --no-daemon :app:testNonRootReleaseUnitTest :app:assembleNonRootRelease)
+          (cd android && ./gradlew --no-daemon :app:testNonRootDebugUnitTest :app:assembleNonRootRelease)
           mkdir out
           cp android/app/build/outputs/apk/nonRoot/release/app-nonRoot-release-unsigned.apk out/unsigned.apk
           git archive --format=zip -o "out/Steam-Containers-TV-$VERSION-source.zip" HEAD android
@@ -66,8 +66,12 @@ jobs:
         with:
           name: unsigned
           path: out
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '25'
       - name: Подготовить инструмент подписи
-        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0"'
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "build-tools;37.0.0"'
       - name: Подписать прежним ключом
         env:
           KEY_B64: ${{ secrets.SCTV_KEYSTORE_BASE64 }}
@@ -107,11 +111,15 @@ jobs:
         with:
           name: signed
           path: out
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '25'
       - name: Проверить APK
         env:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "build-tools;37.0.0"
           python3 tools/verify-apk.py --release "out/Steam-Containers-TV-$VERSION.apk"
       - name: Проверить черновик и опубликовать
         env:
